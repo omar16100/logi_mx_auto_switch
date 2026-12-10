@@ -4,7 +4,7 @@
 Person at desk switches MX Keys keyboard between computers with Easy-Switch keys. This system makes the MX Master 3 mouse follow automatically. One watcher instance runs per computer; each instance only pushes the mouse AWAY from its own machine when the keyboard leaves.
 
 ## L2 containers
-- watcher (this repo, per Mac): Python 3 stdlib process, root LaunchDaemon local.logi_mx_switch (/Library/LaunchDaemons), interpreter = uv-managed CPython (stable TCC identity). Deployed on two Macs (slot 0 and slot 1), each pushing the mouse to the other.
+- watcher (this repo, per Mac): Python 3 stdlib process, root LaunchDaemon local.logi_mx_switch (/Library/LaunchDaemons; live label com.omar.logi_mx_switch), ProcessType Interactive with Nice -5 (Background starved it under load), interpreter = uv-managed CPython (stable TCC identity). Deployed on two Macs (slot 0 and slot 1), each pushing the mouse to the other.
 - hidapitester (vendored binary, bin/): HID transport CLI, spawned per operation. Third-party, GPL-3.0 (todbot/hidapitester v0.6, HIDAPI 0.15.0); license, provenance, and exact source archives in third_party/hidapitester/
 - macOS IOKit HID stack: enumeration (permission free); device open requires BOTH a TCC Input Monitoring grant (system settings, for the responsible interpreter binary and hidapitester) AND a privileged (root) client: kernel IOHIDFamily gates BLE HID devices with keyboard usages beyond TCC on macOS 26 (verified in unified log)
 - Logitech devices: MX Keys 046D:B35B (presence signal; hosts named via feature 0x1815), MX Master 3 046D:B023 (receives HID++ ChangeHost 0x1814 at feature index 0x0A, device index 0xFF, vendor interface usagePage 0xFF43 usage 0x0202, BLE direct)
@@ -29,4 +29,4 @@ keyboard absent N known polls (unknown polls neither count nor reset; the sleep 
 - 17/07/2026: fast switch path (cached ChangeHost indices, hidpp_call `opened` tracking).
 - 27/09/2026: CI workflow added; pytest moved to a uv dev dependency group. See [27092026_ci_and_license_hygiene_plan.md](27092026_ci_and_license_hygiene_plan.md).
 - 27/09/2026: third_party/hidapitester/ added (GPL-3.0 text, notice, HIDAPI notices, exact source for the vendored binary).
-- 09/12/2026: keyboard_watcher sleep guard compares the wall clock with an awake clock (CLOCK_UPTIME_RAW). Slow polls under CPU load no longer read as sleep/wake and no longer swallow a keyboard departure. See [09122026_slow_poll_false_sleep_plan.md](09122026_slow_poll_false_sleep_plan.md).
+- 09/12/2026: keyboard_watcher sleep guard compares the wall clock with an awake clock (CLOCK_UPTIME_RAW). Slow polls under CPU load no longer read as sleep/wake and no longer swallow a keyboard departure. LaunchDaemon ProcessType Background -> Interactive, Nice -5. See [09122026_slow_poll_false_sleep_plan.md](09122026_slow_poll_false_sleep_plan.md).

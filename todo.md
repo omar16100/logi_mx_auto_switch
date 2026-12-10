@@ -29,6 +29,11 @@
 - [x] codex review of plan
 - [x] codex review of diff (no blocking issues; added macOS clock path tests)
 - [ ] PR, merge after owner agrees
+- [x] second root cause: plist ProcessType Background starved the daemon on itspare (PRI 4, 0.06 s CPU in 5 min, load 190, swap 5.9 GB); template now Interactive + Nice -5, plist test added (67 tests)
+- [x] Universal Control (native sharing) is on: it adds no Logitech HID device, enumeration still shows the real BLE host
+- [x] live plists on both Macs: ProcessType Interactive + Nice -5, bootout + bootstrap (10/12/2026 08:35, spawn type interactive, PRI 31, NI -5); one-shot push of the mouse to host 0 on itspare (exit 0, confirmed)
+- [ ] live Easy-Switch round trip (2 then 1) with logs on both Macs
+- [ ] measure itspare timeouts under the next heavy load (before: 70 timeouts, 44 time jumps from 00:00 to 08:35 on 10/12)
 - [ ] deploy to Mac Studio and itspare-mb08, live Easy-Switch check in both directions
 - [ ] not tested live: a real macOS sleep with the new guard (both Macs do not sleep)
 

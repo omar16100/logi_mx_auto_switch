@@ -1,6 +1,6 @@
 # slow poll false sleep fix plan (09/12/2026)
 
-Status: implemented and reviewed, deploy pending. Branch `fix/slow-poll-false-sleep`.
+Status: code and plist priority fix deployed on both Macs (10/12/2026). Live Easy-Switch round trip and a check under heavy load are open. Branch `fix/slow-poll-false-sleep`.
 
 ## problem
 On 09/12/2026 the MX Keys keyboard moved from itspare-mb08 (slot 1) to the Mac Studio (slot 0). The mouse stayed on slot 1. The itspare watcher did not push the mouse.
@@ -47,4 +47,12 @@ On 09/12/2026 the MX Keys keyboard moved from itspare-mb08 (slot 1) to the Mac S
 - 09/12/2026: implemented `awake_clock()` and the two-clock `keyboard_watcher.feed(present, wall_now, awake_now)`. 66 tests pass.
 - 09/12/2026: codex diff review (`/Users/macmini/projects/codex/logi_mx_slow_poll_diff_review.txt`): no blocking issues. Added tests for the macOS `CLOCK_UPTIME_RAW` path and the `time.monotonic` fallback.
 - Deviation: `uv.lock` changed by one line (project version) only. A full `uv lock` with local uv 0.13.12 rewrote the lock format (revision 3 to 5), which can break CI on an older uv.
+- 09/12/2026 22:56: deployed 0.2.1 code by file copy, restarted both daemons (owner typed the sudo passwords in a tmux pane). Mac Studio: new start line at 22:56:28. itspare: new process 65200 at 22:56:48, but no log line after 5 minutes.
+- 09/12/2026 23:01: second root cause. Both live plists set `ProcessType` = `Background` (`spawn type = background`, PRI 4). itspare load average 156 to 192, swap 5.9 of 7 GB, pressure level 2. The process got 0.06 s CPU in 5 minutes. Fix: `ProcessType` = `Interactive`, `Nice` = -5 in the template and the live plists, plus a plist test. Plan: `/Users/macmini/.claude/plans/problem-still-not-solved-humming-wirth.md`.
+- 09/12/2026: macOS Universal Control is on for both Macs. It adds no Logitech HID device (checked with `hidapitester --list`), so presence detection is not affected.
+- 09/12/2026 23:07: more evidence (codex asked for it): 6 samples over 6 s at 10 minutes after start, STAT `Rs` (ready to run, not waiting for disk), 0.13 s CPU, PRI 4. The xpcproxy launch alone took 51 s. Process 65200 wrote its first log line at 23:21:22, 24.5 minutes after its start.
+- Kept `Nice` = -5 (codex suggested to add it only if needed): each redeploy needs the owner's sudo passwords on two Macs, and the poller sleeps between polls.
+- 10/12/2026 08:35: deployed with `/tmp/claude-501/lmx_deploy.sh` (root, owner typed the passwords): temp plist copy, lint, bootout, wait for exit, install root:wheel 644, bootstrap, backup restore on failure. Both Macs: `spawn type = interactive (4)`, PRI 31, NI -5. itspare start line at 08:35:53.371, the same second as the bootstrap.
+- 10/12/2026 08:35:59: one-shot push as a temporary LaunchDaemon (same Python, so the same Input Monitoring grant): `mouse pushed to host channel 0 (confirmed gone from this Mac)`, exit 0. Mac Studio now has the keyboard and the mouse.
+- Open: the itspare load fell to 3 before the deploy, so the new priority is not yet measured under heavy load. Compare timeout counts on the next heavy `genai_images` run (before: 70 timeouts and 44 time jumps from 00:00 to 08:35 on 10/12).
 - Not tested live: a real macOS sleep with the new guard. Both Macs did not sleep since boot (`CLOCK_UPTIME_RAW` is equal to wall time since boot).

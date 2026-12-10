@@ -835,3 +835,17 @@ class test_set_current_host_open_status:
 
     def test_denied_is_not_sent(self):
         assert m.set_current_host(self._tx("denied"), "046D:B023", 0xFF, 0x0A, 0) is False
+
+
+class test_launchd_plist:
+    def test_daemon_runs_at_interactive_priority(self):
+        # Background ProcessType starved the daemon on a loaded Mac
+        # (09/12/2026: PRI 4, 0.06 s CPU in 5 minutes, a missed departure).
+        import plistlib
+        path = Path(__file__).resolve().parent.parent / "local.logi_mx_switch.plist"
+        with open(path, "rb") as f:
+            plist = plistlib.load(f)
+        assert plist["ProcessType"] == "Interactive"
+        assert plist["Nice"] < 0
+        assert plist.get("LowPriorityIO", False) is False
+        assert plist["KeepAlive"] is True and plist["RunAtLoad"] is True

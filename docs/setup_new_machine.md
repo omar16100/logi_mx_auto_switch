@@ -63,10 +63,15 @@ sudo launchctl bootout system/local.logi_mx_switch 2>/dev/null
 sudo launchctl bootstrap system /Library/LaunchDaemons/local.logi_mx_switch.plist
 ```
 
-Must be a root LaunchDaemon, not a user LaunchAgent: the kernel requires a privileged client for the HID open (docs/troubleshooting.md). Verify:
+Must be a root LaunchDaemon, not a user LaunchAgent: the kernel requires a privileged client for the HID open (docs/troubleshooting.md).
+
+Keep `ProcessType` = `Interactive` and `Nice` = -5 from the template. Do not use `Background`: it puts the daemon and its `hidapitester` children at the lowest CPU priority with throttled disk I/O, and a loaded Mac then starves the watcher (docs/troubleshooting.md). A plist change needs `bootout` + `bootstrap`; `kickstart -k` does not read the plist again.
+
+Verify:
 
 ```bash
-sudo launchctl print system/local.logi_mx_switch | grep -E "state|pid"
+sudo launchctl print system/local.logi_mx_switch | grep -E "state|pid|spawn type"   # expect spawn type = interactive
+ps -o pid,pri,nice,command -p "$(pgrep -f "logi_mx_switch.py watch")"   # expect NI -5 (PRI varies)
 tail -2 logs/logi_mx_switch.log   # expect "watching keyboard ..."
 ```
 

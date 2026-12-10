@@ -16,6 +16,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   clock with an awake clock (`CLOCK_UPTIME_RAW`, stops during sleep): slept time =
   wall gap - awake gap. A slow poll moves both clocks, so the debounce goes on.
   Slow polls are logged at INFO with both gaps.
+- **Daemon starved on a busy Mac.** The LaunchDaemon template used
+  `ProcessType` = `Background`, which applies launchd resource limits to the
+  watcher and its `hidapitester` children (seen as PRI 4). Under heavy load the
+  daemon got almost no CPU and missed keyboard departures. The template now uses
+  `ProcessType` = `Interactive` and `Nice` = -5.
 
 ## [0.2.0] - 2026-07-17
 
