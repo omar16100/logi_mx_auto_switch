@@ -215,69 +215,273 @@ class test_match_response:
         assert match_response(resp, 0xFF, 0x0A, 0x1)["kind"] == "unrelated"
 
 
+class two_clocks:
+    """Wall clock plus an awake clock that stops while the Mac sleeps.
+    tick(d) = d seconds pass while awake (both clocks move, e.g. a slow poll);
+    sleep(d) = the Mac sleeps d seconds (only the wall clock moves);
+    step_wall(d) = an NTP-style wall clock step (only the wall clock moves)."""
+
+    def __init__(self):
+        self.wall = 1_000.0
+        self.awake = 50.0
+
+    def tick(self, d):
+        self.wall += d
+        self.awake += d
+
+    def sleep(self, d):
+        self.wall += d
+
+    def step_wall(self, d):
+        self.wall += d
+
+
+def _feed(w, present, c):
+    return w.feed(present, c.wall, c.awake)
+
+
 class test_keyboard_watcher:
     def test_fires_after_debounce(self):
         w = keyboard_watcher(1.0, 2)
-        t = 0.0
-        assert w.feed(True, t) is False  # first poll, learns state
-        t += 1
-        assert w.feed(True, t) is False
-        t += 1
-        assert w.feed(False, t) is False  # absent 1/2
-        t += 1
-        assert w.feed(False, t) is True  # absent 2/2 -> fire
-        t += 1
-        assert w.feed(False, t) is False  # already fired, no repeat
+        c = two_clocks()
+        assert _feed(w, True, c) is False  # first poll, learns state
+        c.tick(1)
+        assert _feed(w, True, c) is False
+        c.tick(1)
+        assert _feed(w, False, c) is False  # absent 1/2
+        c.tick(1)
+        assert _feed(w, False, c) is True  # absent 2/2 -> fire
+        c.tick(1)
+        assert _feed(w, False, c) is False  # already fired, no repeat
 
     def test_blip_does_not_fire(self):
         w = keyboard_watcher(1.0, 2)
-        t = 0.0
-        w.feed(True, t)
-        t += 1
-        assert w.feed(False, t) is False  # blip
-        t += 1
-        assert w.feed(True, t) is False  # back, counter reset
-        t += 1
-        assert w.feed(False, t) is False  # absent 1/2 again
-        t += 1
-        assert w.feed(False, t) is True
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(1)
+        assert _feed(w, False, c) is False  # blip
+        c.tick(1)
+        assert _feed(w, True, c) is False  # back, counter reset
+        c.tick(1)
+        assert _feed(w, False, c) is False  # absent 1/2 again
+        c.tick(1)
+        assert _feed(w, False, c) is True
 
     def test_starts_absent_never_fires_until_seen_present(self):
         w = keyboard_watcher(1.0, 2)
-        t = 0.0
+        c = two_clocks()
         for _ in range(5):
-            assert w.feed(False, t) is False
-            t += 1
-        w.feed(True, t)
-        t += 1
-        w.feed(False, t)
-        t += 1
-        assert w.feed(False, t) is True
+            assert _feed(w, False, c) is False
+            c.tick(1)
+        _feed(w, True, c)
+        c.tick(1)
+        _feed(w, False, c)
+        c.tick(1)
+        assert _feed(w, False, c) is True
 
-    def test_time_jump_resyncs_without_firing(self):
+    def test_real_sleep_resyncs_without_firing(self):
         # Mac slept while keyboard was present, wakes with keyboard absent:
         # must NOT fire (the user long since switched and maybe came back)
         w = keyboard_watcher(1.0, 2)
-        t = 0.0
-        w.feed(True, t)
-        t += 100.0  # sleep/wake gap
-        assert w.feed(False, t) is False
-        t += 1
-        assert w.feed(False, t) is False  # resynced to absent, no firing
+        c = two_clocks()
+        _feed(w, True, c)
+        c.sleep(100.0)  # wall clock moves, awake clock does not
+        c.tick(1)
+        assert _feed(w, False, c) is False
+        c.tick(1)
+        assert _feed(w, False, c) is False  # resynced to absent, no firing
         # keyboard returns then leaves again: normal behavior resumes
-        t += 1
-        w.feed(True, t)
-        t += 1
-        w.feed(False, t)
-        t += 1
-        assert w.feed(False, t) is True
+        c.tick(1)
+        _feed(w, True, c)
+        c.tick(1)
+        _feed(w, False, c)
+        c.tick(1)
+        assert _feed(w, False, c) is True
 
     def test_debounce_of_one(self):
         w = keyboard_watcher(1.0, 1)
-        t = 0.0
-        w.feed(True, t)
-        t += 1
-        assert w.feed(False, t) is True
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(1)
+        assert _feed(w, False, c) is True
+
+    def test_slow_polls_then_departure_fires(self):
+        # Live bug 09/12/2026 on itspare: under CPU load each `--list` took
+        # seconds, so every poll gap exceeded 5 * poll interval and the old
+        # wall-clock guard resynced to absent without firing. A slow poll moves
+        # both clocks, so it is not a sleep and the debounce must count on.
+        w = keyboard_watcher(0.5, 4)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(3.5)
+        assert _feed(w, True, c) is False  # slow poll, still present
+        fired = []
+        for _ in range(4):
+            c.tick(3.5)
+            fired.append(_feed(w, False, c))
+        assert fired == [False, False, False, True]
+
+    def test_timeout_gap_does_not_swallow_departure(self):
+        # Two `--list` timeouts (8 s each, presence unknown, not fed) sit
+        # between the last present poll and the first absent poll. The ~20 s
+        # awake gap is load, not sleep: the absent poll must count.
+        w = keyboard_watcher(0.5, 4)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(0.5)
+        _feed(w, True, c)
+        c.tick(20.0)
+        assert _feed(w, False, c) is False  # absent 1/4, not a resync
+        fired = []
+        for _ in range(3):
+            c.tick(0.5)
+            fired.append(_feed(w, False, c))
+        assert fired == [False, False, True]
+
+    def test_push_blocking_loop_is_not_a_sleep(self):
+        # push_mouse blocks the loop for up to ~35 s while awake. The keyboard
+        # coming back and leaving again afterwards must still fire.
+        w = keyboard_watcher(0.5, 2)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(0.5)
+        _feed(w, False, c)
+        c.tick(0.5)
+        assert _feed(w, False, c) is True  # fire, push starts
+        c.tick(35.0)  # push blocks the loop
+        assert _feed(w, True, c) is False  # keyboard came back during push
+        c.tick(0.5)
+        _feed(w, False, c)
+        c.tick(0.5)
+        assert _feed(w, False, c) is True
+
+    def test_wall_clock_step_back_is_not_a_sleep(self):
+        # An NTP step moves only the wall clock, backwards here: not a sleep,
+        # the debounce goes on as normal.
+        w = keyboard_watcher(0.5, 2)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.step_wall(-3600.0)
+        c.tick(0.5)
+        assert _feed(w, False, c) is False  # absent 1/2
+        c.tick(0.5)
+        assert _feed(w, False, c) is True
+
+    def test_sleep_just_below_threshold_does_not_resync(self):
+        # threshold = 5 * 0.5 = 2.5 s of slept time
+        w = keyboard_watcher(0.5, 2)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.sleep(2.4)
+        c.tick(0.5)
+        assert _feed(w, False, c) is False  # absent 1/2, no resync
+        c.tick(0.5)
+        assert _feed(w, False, c) is True
+
+    def test_sleep_just_above_threshold_resyncs(self):
+        w = keyboard_watcher(0.5, 2)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.sleep(2.6)
+        c.tick(0.5)
+        assert _feed(w, False, c) is False  # resync to absent
+        c.tick(0.5)
+        assert _feed(w, False, c) is False  # no fire after a resync
+
+    def test_forward_wall_step_reads_as_sleep_known_limit(self):
+        # Documented limit: a forward NTP step above the threshold looks like
+        # a sleep (only the wall clock moves), so the watcher resyncs.
+        w = keyboard_watcher(0.5, 2)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.step_wall(3600.0)
+        c.tick(0.5)
+        assert _feed(w, False, c) is False
+        c.tick(0.5)
+        assert _feed(w, False, c) is False
+
+    def test_awake_clock_going_back_resyncs(self):
+        w = keyboard_watcher(0.5, 2)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(0.5)
+        c.awake -= 10.0
+        assert _feed(w, False, c) is False  # resync, baseline reset
+        c.tick(0.5)
+        assert _feed(w, False, c) is False  # already absent, no fire
+        c.tick(0.5)
+        _feed(w, True, c)
+        c.tick(0.5)
+        _feed(w, False, c)
+        c.tick(0.5)
+        assert _feed(w, False, c) is True  # normal behavior resumes
+
+    def test_absent_count_spans_unknown_polls(self):
+        # Unknown polls (transport timeouts) are not fed: the debounce counts
+        # known absent samples since the last present sample.
+        w = keyboard_watcher(0.5, 3)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(0.5)
+        assert _feed(w, False, c) is False  # absent 1/3
+        c.tick(16.0)  # two 8 s timeouts, not fed
+        assert _feed(w, False, c) is False  # absent 2/3
+        c.tick(0.5)
+        assert _feed(w, False, c) is True
+
+    def test_real_sleep_during_push_resyncs_after_push(self):
+        w = keyboard_watcher(0.5, 2)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(0.5)
+        _feed(w, False, c)
+        c.tick(0.5)
+        assert _feed(w, False, c) is True  # fire, push starts
+        c.tick(10.0)
+        c.sleep(300.0)  # the Mac sleeps mid-push
+        c.tick(5.0)
+        assert _feed(w, True, c) is False  # resync to present, no fire
+        c.tick(0.5)
+        _feed(w, False, c)
+        c.tick(0.5)
+        assert _feed(w, False, c) is True
+
+    def test_slow_poll_and_sleep_are_logged_with_both_gaps(self, caplog):
+        caplog.set_level(logging.INFO, logger="logi_mx_switch")
+        w = keyboard_watcher(0.5, 4)
+        c = two_clocks()
+        _feed(w, True, c)
+        c.tick(9.0)
+        _feed(w, True, c)
+        c.sleep(600.0)
+        c.tick(0.5)
+        _feed(w, True, c)
+        text = caplog.text
+        assert "slow poll" in text and "awake gap 9.0s" in text
+        assert "sleep/wake detected" in text and "slept ~600s" in text
+
+
+class test_awake_clock:
+    def test_returns_float_and_does_not_go_back(self):
+        a = m.awake_clock()
+        b = m.awake_clock()
+        assert isinstance(a, float)
+        assert b >= a
+
+    def test_uses_clock_uptime_raw_when_available(self, monkeypatch):
+        # macOS path: CLOCK_UPTIME_RAW (stops during sleep), not monotonic
+        calls = []
+        monkeypatch.setattr(m.time, "CLOCK_UPTIME_RAW", 8, raising=False)
+        monkeypatch.setattr(m.time, "clock_gettime",
+                            lambda clk: calls.append(clk) or 123)
+        monkeypatch.setattr(m.time, "monotonic", lambda: 999.0)
+        assert m.awake_clock() == 123.0
+        assert calls == [8]
+
+    def test_falls_back_to_monotonic_without_uptime_raw(self, monkeypatch):
+        monkeypatch.delattr(m.time, "CLOCK_UPTIME_RAW", raising=False)
+        monkeypatch.setattr(m.time, "monotonic", lambda: 42)
+        assert m.awake_clock() == 42.0
 
 
 class fake_transport:
@@ -631,3 +835,17 @@ class test_set_current_host_open_status:
 
     def test_denied_is_not_sent(self):
         assert m.set_current_host(self._tx("denied"), "046D:B023", 0xFF, 0x0A, 0) is False
+
+
+class test_launchd_plist:
+    def test_daemon_runs_at_interactive_priority(self):
+        # Background ProcessType starved the daemon on a loaded Mac
+        # (09/12/2026: PRI 4, 0.06 s CPU in 5 minutes, a missed departure).
+        import plistlib
+        path = Path(__file__).resolve().parent.parent / "local.logi_mx_switch.plist"
+        with open(path, "rb") as f:
+            plist = plistlib.load(f)
+        assert plist["ProcessType"] == "Interactive"
+        assert plist["Nice"] < 0
+        assert plist.get("LowPriorityIO", False) is False
+        assert plist["KeepAlive"] is True and plist["RunAtLoad"] is True

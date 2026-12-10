@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-09
+
+### Fixed
+
+- **Keyboard departure ignored under CPU load.** The sleep/wake guard used only
+  the wall clock. A poll gap above 5 x `poll_interval_s` read as a sleep, and the
+  gap includes the `hidapitester --list` call. Under heavy load (or after an 8 s
+  `--list` timeout) every poll looked like a sleep, so the watcher resynced to
+  "keyboard absent" and did not push the mouse. The guard now compares the wall
+  clock with an awake clock (`CLOCK_UPTIME_RAW`, stops during sleep): slept time =
+  wall gap - awake gap. A slow poll moves both clocks, so the debounce goes on.
+  Slow polls are logged at INFO with both gaps.
+- **Daemon starved on a busy Mac.** The LaunchDaemon template used
+  `ProcessType` = `Background`, which applies launchd resource limits to the
+  watcher and its `hidapitester` children (seen as PRI 4). Under heavy load the
+  daemon got almost no CPU and missed keyboard departures. The template now uses
+  `ProcessType` = `Interactive` and `Nice` = -5.
+
 ## [0.2.0] - 2026-07-17
 
 ### Added

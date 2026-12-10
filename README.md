@@ -17,7 +17,7 @@ One watcher instance runs per computer as a root LaunchDaemon. Each instance onl
 3. Open the mouse's HID++ vendor interface (usagePage 0xFF43, usage 0x0202) via the vendored `bin/hidapitester` and send ChangeHost `setCurrentHost(target)` (HID++ 2.0 feature 0x1814).
 4. Verify success: the mouse must disappear from this machine's enumeration.
 
-A wall-clock jump guard prevents a false push after Mac sleep/wake, and a transport failure (timeout, missing binary) is treated as "unknown", never as "keyboard absent", so it cannot trigger a false switch.
+A sleep guard prevents a false push after Mac sleep/wake: it compares the wall clock with an awake clock that stops during sleep (`CLOCK_UPTIME_RAW`), so a slow poll under CPU load is not taken for a sleep, and a transport failure (timeout, missing binary) is treated as "unknown", never as "keyboard absent", so it cannot trigger a false switch.
 
 ## Example deployment (author's setup)
 
@@ -41,7 +41,7 @@ sudo python3 logi_mx_switch.py switch --target 1   # one-shot push to host 1
 sudo python3 logi_mx_switch.py watch               # foreground watcher (daemon runs this)
 ```
 
-Unit tests (52, no hardware needed: verbatim captured device output plus a fake transport). They need Python 3.10+ (pytest 9); the watcher itself runs on 3.9+. CI runs them on pushes and pull requests to `main`:
+Unit tests (67, no hardware needed: verbatim captured device output plus a fake transport). They need Python 3.10+ (pytest 9); the watcher itself runs on 3.9+. CI runs them on pushes and pull requests to `main`:
 
 ```bash
 uv run --python 3.12 pytest

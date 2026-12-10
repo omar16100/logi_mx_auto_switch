@@ -22,6 +22,21 @@
 - [x] cached ChangeHost indices fast path; hidpp_call tracks whether the device opened
 - [x] 52 unit tests passing
 
+## 09/12/2026 - slow poll false sleep fix, 0.2.1 (docs/09122026_slow_poll_false_sleep_plan.md)
+- [x] root cause: wall-clock-only sleep guard read slow `--list` polls (CPU load, 8 s timeouts) as sleep/wake and swallowed a keyboard departure on itspare-mb08
+- [x] fix: slept time = wall gap - awake gap (awake_clock = CLOCK_UPTIME_RAW); slow polls logged with both gaps
+- [x] 12 new or updated keyboard_watcher tests (slow polls, timeout gap, push block, threshold edges, NTP steps, awake clock back, sleep during push); 66 tests pass
+- [x] codex review of plan
+- [x] codex review of diff (no blocking issues; added macOS clock path tests)
+- [ ] PR, merge after owner agrees
+- [x] second root cause: plist ProcessType Background starved the daemon on itspare (PRI 4, 0.06 s CPU in 5 min, load 190, swap 5.9 GB); template now Interactive + Nice -5, plist test added (67 tests)
+- [x] Universal Control (native sharing) is on: it adds no Logitech HID device, enumeration still shows the real BLE host
+- [x] live plists on both Macs: ProcessType Interactive + Nice -5, bootout + bootstrap (10/12/2026 08:35, spawn type interactive, PRI 31, NI -5); one-shot push of the mouse to host 0 on itspare (exit 0, confirmed)
+- [ ] live Easy-Switch round trip (2 then 1) with logs on both Macs
+- [ ] measure itspare timeouts under the next heavy load (before: 70 timeouts, 44 time jumps from 00:00 to 08:35 on 10/12)
+- [ ] deploy to Mac Studio and itspare-mb08, live Easy-Switch check in both directions
+- [ ] not tested live: a real macOS sleep with the new guard (both Macs do not sleep)
+
 ## 27/09/2026 - CI and hygiene (docs/27092026_ci_and_license_hygiene_plan.md)
 - [x] GitHub Actions CI (ubuntu, setup-uv, uv run --locked pytest)
 - [x] pytest in a uv dev dependency group; uv.lock refreshed

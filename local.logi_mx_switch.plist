@@ -22,7 +22,16 @@
     <string>/Users/USERNAME/projects/logi_mx_auto_switch/logs/launchd.out.log</string>
     <key>StandardErrorPath</key>
     <string>/Users/USERNAME/projects/logi_mx_auto_switch/logs/launchd.err.log</string>
+    <!-- Interactive, not Background: the mouse must follow the keyboard
+         within seconds. Background puts the daemon and its hidapitester
+         children at the lowest CPU priority with throttled disk I/O. On a
+         loaded Mac (09/12/2026, itspare-mb08 at load average 190 with heavy
+         swap) it got 0.06 s CPU in 5 minutes and missed a keyboard
+         departure. The daemon sleeps between 0.5 s polls, so the higher
+         priority costs almost nothing. -->
     <key>ProcessType</key>
-    <string>Background</string>
+    <string>Interactive</string>
+    <key>Nice</key>
+    <integer>-5</integer>
 </dict>
 </plist>

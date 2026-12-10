@@ -208,13 +208,30 @@ def match_response(response: list, device_index: int, feature_index: int,
     return {"kind": "unrelated", "params": [], "error_code": None}
 
 
+def awake_clock() -> float:
+    """Seconds on a clock that stops while the machine sleeps. macOS:
+    CLOCK_UPTIME_RAW (mach_absolute_time, paused across sleep). Elsewhere:
+    time.monotonic (CLOCK_MONOTONIC on Linux also excludes suspend)."""
+    uptime_raw = getattr(time, "CLOCK_UPTIME_RAW", None)
+    if uptime_raw is not None:
+        return float(time.clock_gettime(uptime_raw))
+    return float(time.monotonic())
+
+
 class keyboard_watcher:
     """Debounced present/absent state machine with a sleep/wake guard.
 
-    feed(present, now) returns True exactly when the switch should fire:
-    keyboard was present, then absent for absent_polls_required consecutive
-    polls. A wall-clock jump larger than time_jump_factor * poll interval
-    (Mac slept, process paused) resyncs state without firing.
+    feed(present, wall_now, awake_now) returns True exactly when the switch
+    should fire: keyboard was present, then absent for absent_polls_required
+    known polls. Polls with unknown presence are not fed, so they neither
+    count nor reset the debounce.
+
+    Sleep guard: wall_now is time.time() (runs on during sleep), awake_now is
+    awake_clock() (stops during sleep). Slept time = wall gap - awake gap. Above
+    time_jump_factor * poll interval the Mac slept: resync without firing. A
+    slow poll (CPU load, hidapitester timeout, a blocking push) moves both
+    clocks by the same amount, so it is never taken for a sleep. Known limit: a
+    forward wall-clock step (NTP) above the threshold also reads as a sleep.
     """
 
     time_jump_factor = 5
@@ -224,16 +241,38 @@ class keyboard_watcher:
         self.absent_polls_required = max(1, absent_polls_required)
         self.was_present = None  # unknown until first poll
         self.absent_count = 0
-        self.last_poll_time = None
+        self.last_wall = None
+        self.last_awake = None
 
-    def feed(self, present: bool, now: float) -> bool:
-        jumped = (self.last_poll_time is not None
-                  and now - self.last_poll_time
-                  > self.time_jump_factor * self.poll_interval_s)
-        self.last_poll_time = now
-        if jumped:
-            log.info("time jump detected (sleep/wake), resyncing state to "
-                     "present=%s without firing", present)
+    def _slept(self, wall_now: float, awake_now: float):
+        """Return a reason string when the gap since the last known poll was a
+        sleep (or the awake clock is not usable), else None."""
+        if self.last_wall is None or self.last_awake is None:
+            return None
+        wall_gap = wall_now - self.last_wall
+        awake_gap = awake_now - self.last_awake
+        threshold = self.time_jump_factor * self.poll_interval_s
+        if not math.isfinite(awake_gap) or awake_gap < 0:
+            return (f"awake clock went backwards or is invalid (awake gap "
+                    f"{awake_gap:.1f}s, wall gap {wall_gap:.1f}s)")
+        slept_s = max(0.0, wall_gap - awake_gap)
+        if slept_s > threshold:
+            return (f"sleep/wake detected: slept ~{slept_s:.0f}s (wall gap "
+                    f"{wall_gap:.1f}s, awake gap {awake_gap:.1f}s)")
+        if awake_gap > threshold:
+            log.info("slow poll: awake gap %.1fs, wall gap %.1fs (CPU load, "
+                     "hidapitester timeouts or a push); not a sleep, debounce "
+                     "goes on (absent %d/%d)", awake_gap, wall_gap,
+                     self.absent_count, self.absent_polls_required)
+        return None
+
+    def feed(self, present: bool, wall_now: float, awake_now: float) -> bool:
+        reason = self._slept(wall_now, awake_now)
+        self.last_wall = wall_now
+        self.last_awake = awake_now
+        if reason is not None:
+            log.info("%s, resyncing state to present=%s without firing",
+                     reason, present)
             self.was_present = present
             self.absent_count = 0
             return False
@@ -631,18 +670,20 @@ def cmd_watch(transport: hid_transport, config: dict) -> int:
     watcher = keyboard_watcher(config["poll_interval_s"],
                                config["absent_polls_required"])
     log.info("watching keyboard %s, will push mouse %s to host %d on "
-             "disconnect (poll %.1fs, debounce %d polls)", keyboard,
+             "disconnect (poll %.1fs, debounce %d polls, sleep guard: wall "
+             "gap - awake gap > %.1fs)", keyboard,
              config["mouse_vidpid"], target_host, config["poll_interval_s"],
-             config["absent_polls_required"])
+             config["absent_polls_required"],
+             watcher.time_jump_factor * watcher.poll_interval_s)
     while True:
         present = transport.is_present(keyboard)
         if present is None:
             # transport failure: unknown state must never count as absent
             log.warning("keyboard presence unknown this poll, skipping")
-        # wall clock (time.time), not monotonic: macOS pauses monotonic across
-        # sleep, so only wall clock shows the jump the watcher uses to tell a
-        # sleep/wake apart from a real Easy-Switch and resync without firing.
-        elif watcher.feed(present, time.time()):
+        # wall clock (time.time) runs on during sleep, the awake clock stops:
+        # their gap difference is the slept time, which tells a sleep/wake apart
+        # from a slow poll under load (both clocks move) or a real Easy-Switch.
+        elif watcher.feed(present, time.time(), awake_clock()):
             log.info("keyboard left this Mac, pushing mouse to host %d",
                      target_host)
             push_mouse(transport, config, target_host)
